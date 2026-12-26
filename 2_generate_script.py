@@ -66,18 +66,12 @@ def main():
     style_desc = STYLE_PROMPTS.get(os.environ.get("SCRIPT_STYLE", "analysis").strip(), STYLE_PROMPTS["analysis"])
 
     with open(TRANSCRIPT_PATH, "r", encoding="utf-8") as f:
-        transcript_excerpt = f.read()[:35000]
+        raw_input = f.read().strip()
 
-    prompt = f"""Bạn là đạo diễn & biên kịch video ngắn chuyên nghiệp (TikTok, Reels, YouTube Shorts).
-Dưới đây là nội dung văn bản (transcript) từ một video dài:
-
----
-{transcript_excerpt}
----
-
+    prompt_rules = f"""Bạn là đạo diễn & biên kịch video ngắn chuyên nghiệp (TikTok, Reels, YouTube Shorts).
 NHIỆM VỤ:
-1. Chọn 1 ý đắt giá, thú vị nhất trong nội dung trên.
-2. Viết lại thành kịch bản video ngắn HOÀN TOÀN MỚI bằng tiếng Việt (an toàn bản quyền, không sao chép nguyên văn).
+1. Xem và phân tích nội dung video YouTube được cung cấp, chọn ra 1 ý đắt giá, thú vị hoặc hữu ích nhất.
+2. Viết lại thành kịch bản video ngắn HOÀN TOÀN MỚI bằng tiếng Việt (an toàn bản quyền, tuyệt đối không sao chép nguyên văn).
 3. {style_desc}
 4. Gồm 6 đến 8 cảnh, tổng 120–150 từ tiếng Việt (45–60 giây đọc):
    - Cảnh 1 (Hook 3 giây): Mở đầu cực mạnh -> `text_theme: hook_gold`, `sfx: boom`.
@@ -87,17 +81,31 @@ NHIỆM VỤ:
 6. `highlight_word` là 1-2 từ khóa xuất hiện ngay trong `voice_text`.
 """
 
-    print(f"[Step 2] Đang gọi Gemini API ({model_id})...")
     client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
-        model=model_id,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=ShortScript,
-            temperature=0.75,
-        ),
+    cfg = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_schema=ShortScript,
+        temperature=0.75,
     )
+
+    if raw_input.startswith("YOUTUBE_DIRECT_URL:"):
+        lines = raw_input.splitlines()
+        yt_url = lines[0].replace("YOUTUBE_DIRECT_URL:", "").strip()
+        title_hint = lines[1].replace("TITLE:", "").strip() if len(lines) > 1 else ""
+        print(f"[Step 2] Cho Gemini ({model_id}) xem trực tiếp video YouTube: {yt_url}")
+        try:
+            contents = [
+                types.Part.from_uri(file_uri=yt_url, mime_type="video/mp4"),
+                prompt_rules,
+            ]
+            response = client.models.generate_content(model=model_id, contents=contents, config=cfg)
+        except Exception as e:
+            print(f"[Step 2] Xem trực tiếp lỗi ({e}) -> chuyển sang viết theo chủ đề tiêu đề: {title_hint}")
+            fallback_prompt = f"{prompt_rules}\n\nChủ đề video gốc: {title_hint or yt_url}"
+            response = client.models.generate_content(model=model_id, contents=fallback_prompt, config=cfg)
+    else:
+        full_prompt = f"{prompt_rules}\n\nNội dung gốc:\n{raw_input[:35000]}"
+        response = client.models.generate_content(model=model_id, contents=full_prompt, config=cfg)
 
     script_data = ensure_visual_variety(json.loads(response.text))
     with open(SCRIPT_PATH, "w", encoding="utf-8") as f:
