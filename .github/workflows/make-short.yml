@@ -1,0 +1,115 @@
+name: Make Short Video Pro (Mobile Flat)
+
+on:
+  workflow_dispatch:
+    inputs:
+      youtube_url:
+        description: "Link video YouTube gốc"
+        required: true
+        type: string
+      gemini_model:
+        description: "Model Gemini (mặc định bản 3.5)"
+        required: true
+        default: "gemini-3.5-flash-lite"
+        type: choice
+        options:
+          - gemini-3.5-flash-lite
+          - gemini-3.5-flash
+          - gemini-3.6-flash
+          - gemini-3.8-flash
+          - gemini-helium
+      tts_engine:
+        description: "Giọng đọc (Edge-TTS miễn phí hoặc Gemini TTS)"
+        required: true
+        default: "edge-tts"
+        type: choice
+        options:
+          - edge-tts
+          - gemini-tts
+      voice:
+        description: "Tên giọng đọc"
+        required: true
+        default: "vi-VN-HoaiMyNeural"
+        type: choice
+        options:
+          - vi-VN-HoaiMyNeural
+          - vi-VN-NamMinhNeural
+          - Aoede
+          - Kore
+          - Puck
+          - Charon
+      style:
+        description: "Phong cách nội dung"
+        required: true
+        default: "analysis"
+        type: choice
+        options:
+          - analysis
+          - storytelling
+          - facts
+
+jobs:
+  build-short:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg & Vietnamese fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-core fonts-liberation
+
+      - name: Install Python dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Step 0 - Generate 6 SFX
+        run: python 0_generate_sfx.py
+
+      - name: Step 1 - Get YouTube Transcript
+        run: python 1_get_transcript.py "${{ inputs.youtube_url }}"
+
+      - name: Step 2 - Rewrite Script (Gemini 3.5)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ inputs.gemini_model }}
+          SCRIPT_STYLE: ${{ inputs.style }}
+        run: python 2_generate_script.py
+
+      - name: Step 3 - Generate Voice & Word-Highlight Subtitles
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TTS_ENGINE: ${{ inputs.tts_engine }}
+          TTS_VOICE: ${{ inputs.voice }}
+        run: python 3_generate_voice.py
+
+      - name: Step 4 - Fetch B-Roll (Pixabay)
+        env:
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+        run: python 4_fetch_broll.py
+
+      - name: Step 5 - Render 9:16 Video + SFX (FFmpeg)
+        run: python 5_render_video.py
+
+      - name: Upload Video Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: short-video-pro
+          path: |
+            output/final_9x16.mp4
+            work/script.json
+          retention-days: 7
+
+      - name: Step 6 - Send to Telegram (Optional)
+        if: ${{ secrets.TELEGRAM_BOT_TOKEN != '' && secrets.TELEGRAM_CHAT_ID != '' }}
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python 6_send_telegram.py
